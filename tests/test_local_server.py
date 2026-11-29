@@ -150,7 +150,7 @@ def test_no_docker_quickstart_never_touches_docker(monkeypatch, tmp_path):
     monkeypatch.setattr("provena.cli.wait_until_ready", lambda api_url: None)
     monkeypatch.setattr("provena.cli._existing_quickstart_connection", lambda api_url, client: None)
     monkeypatch.setattr("provena.cli.bootstrap_workspace", lambda *a: {"PROVENA_AGENT_KEY": "agent", "PROVENA_HUMAN_KEY": "human", "PROVENA_SCOPE_ID": "00000000-0000-4000-8000-000000000000"})
-    monkeypatch.setattr("provena.cli.install_claude_plugin_connection", lambda *a: {"connection_file": "/config/claude.json"})
+    monkeypatch.setattr("provena.cli.install_plugin_connection", lambda *a: {"connection_file": "/config/claude.json"})
 
     args = Namespace(client="claude", state_dir=str(tmp_path / "local"), organization="o", project="p", plugin=True, no_docker=True, no_local_models=False, wait_for_models=False, no_host_ollama=False)
     assert cli._quickstart_command(args) == 0

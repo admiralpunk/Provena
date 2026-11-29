@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 from uuid import UUID
 
-from .connection_config import default_config_home
+from .connection_config import PLUGIN_HOSTS, default_config_home
 
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
@@ -485,6 +485,82 @@ def install_claude_plugin_connection(
         "removed_user_hooks": str(removed_hooks).lower(),
         "removed_user_mcp_server": str(removed_mcp).lower(),
     }
+
+
+def install_codex_plugin_connection(
+    api_url: str,
+    api_key: str,
+    scope_id: str,
+    *,
+    codex_home: Path | None = None,
+    config_home: Path | None = None,
+    runner: Runner = subprocess.run,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Prepare Codex for the Provena plugin, as ADR 0023 does for Claude Code.
+
+    Writes the protected connection file that the plugin's commands read through
+    `--host codex`, and removes Provena-owned hooks from Codex's hooks.json and
+    the `provena` MCP server that an earlier `install_codex` added, so no turn is
+    captured twice. An MCP server named `provena` that does not run Provena's
+    connector, and all unrelated hooks, are left alone.
+    """
+
+    values = environ or os.environ
+    codex_directory = codex_home or default_codex_home(values)
+    hooks_path = codex_directory / "hooks.json"
+    connection_path = (config_home or default_config_home(values)) / "provena" / "codex.json"
+
+    connection = connection_document("codex", api_url, api_key, scope_id)
+    hooks_document = _read_json(hooks_path)
+    removed_hooks = _has_provena_hooks(hooks_document)
+
+    writes = [(connection_path, _json_text(connection))]
+    if removed_hooks:
+        writes.append((hooks_path, _json_text(merge_hooks(hooks_document, {}))))
+    previous = tuple((path, path.read_bytes() if path.exists() else None) for path, _ in writes)
+    removed_mcp = False
+    try:
+        for path, content in writes:
+            _atomic_private_write(path, content)
+        codex_executable = shutil.which("codex")
+        if codex_executable:
+            process_environment = {**values, "CODEX_HOME": str(codex_directory)}
+            existing = runner(
+                [codex_executable, "mcp", "get", "provena"],
+                env=process_environment,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            if existing.returncode == 0 and "provena-mcp" in (existing.stdout or ""):
+                runner(
+                    [codex_executable, "mcp", "remove", "provena"],
+                    env=process_environment,
+                    text=True,
+                    capture_output=True,
+                    check=True,
+                )
+                removed_mcp = True
+    except Exception as error:
+        _restore(previous)
+        raise RuntimeError(f"Could not prepare Codex for the Provena plugin: {error}") from error
+    return {
+        "connection_file": str(connection_path),
+        "removed_user_hooks": str(removed_hooks).lower(),
+        "removed_user_mcp_server": str(removed_mcp).lower(),
+    }
+
+
+
+def install_plugin_connection(host: str, api_url: str, api_key: str, scope_id: str) -> dict[str, str]:
+    """Write the connection file for a host's Provena plugin and remove duplicate user-scoped setup."""
+
+    if host == "claude":
+        return install_claude_plugin_connection(api_url, api_key, scope_id)
+    if host == "codex":
+        return install_codex_plugin_connection(api_url, api_key, scope_id)
+    raise RuntimeError(f"--plugin is only available for {' and '.join(PLUGIN_HOSTS)}")
 
 
 def install_gemini(

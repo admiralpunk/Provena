@@ -109,6 +109,19 @@ provena quickstart claude --plugin   # or, for an existing service: provena conn
 
 On Claude Code versions older than 2.1.275, run `/plugin marketplace add admiralpunk/Provena` and then `/plugin install provena@provena`. The plugin adds the MCP server, the capture and recall hooks, and two skills: `/provena:status` checks the setup, and `/provena:why <topic>` explains why a memory exists. The `--plugin` option writes only the protected connection file and removes Provena hooks that an earlier quickstart added, so turns are never captured twice. The plugin requires Provena 0.1.17 or later.
 
+### Codex plugin
+
+Codex users can install Provena the same way:
+
+```bash
+pipx install provena-agent-memory
+provena quickstart codex --plugin   # or, for an existing service: provena connect codex --plugin
+codex plugin marketplace add admiralpunk/Provena
+codex plugin add provena@provena
+```
+
+Then start Codex, open `/hooks`, and trust the Provena hooks: Codex never runs a plugin's hooks until you do. The plugin adds the MCP server, the capture and recall hooks, and the `provena:status` and `provena:why` skills. As with Claude Code, `--plugin` removes the Provena hooks and MCP server that an earlier quickstart added to `~/.codex`, so turns are never captured twice.
+
 ### Without Docker
 
 If you'd rather not use Docker, Provena can run on the PostgreSQL and pgvector from your package manager. It finds them but never installs them:
@@ -120,7 +133,7 @@ sudo apt install postgresql-16 postgresql-16-pgvector       # Ubuntu 24.04
 sudo pacman -S postgresql pgvector                          # Arch
 
 pipx install 'provena-agent-memory[server]'
-provena quickstart claude --no-docker --plugin   # or: codex, gemini (without --plugin)
+provena quickstart claude --no-docker --plugin   # or: codex --plugin, or gemini
 ```
 
 Provena creates a private database in its own state folder that only accepts local, password-authenticated connections, and starts the API beside it. It does not use the default database that Homebrew creates on install (in `$(brew --prefix)/var/postgresql@18`); `brew uninstall` leaves that folder behind. Use `provena stop` and `provena start` to stop and start both; they don't restart after a reboot on their own. If Ollama runs on your machine, Provena uses it; otherwise recall uses keyword search. The web console still needs Docker in this mode. Requires PostgreSQL 16 or newer and Provena 0.1.17 or later. [Design](docs/adr/0026-system-postgresql-local-mode.md)
