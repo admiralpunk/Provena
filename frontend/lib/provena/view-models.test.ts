@@ -1,8 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { claimRow, formatDate, payloadText } from "./view-models";
+import { claimRow, formatDate, payloadText, retrievalMethod } from "./view-models";
 import type { OperatorClaim } from "./types";
+
+test("retrieval methods show distinct labels and explain keyword fallback", () => {
+  assert.equal(retrievalMethod("exact").label, "Exact");
+  assert.equal(retrievalMethod("semantic").label, "Semantic");
+  assert.equal(retrievalMethod("fulltext").label, "Keyword fallback");
+  assert.equal(new Set(["exact", "semantic", "fulltext"].map(method => retrievalMethod(method).tone)).size, 3);
+  assert.match(retrievalMethod("fulltext").description, /not configured or not ready/);
+  assert.deepEqual(retrievalMethod("hybrid"), {
+    label: "hybrid", tone: "neutral", description: "Recorded retrieval method.",
+  });
+});
 
 const baseClaim: OperatorClaim = {
   id: "claim-1",
