@@ -37,9 +37,9 @@ jobs:
           cp docs/assets/provena-console.gif _site/provena-console.gif
           cp docs/assets/provena-social-preview.png _site/social-preview.png
           touch _site/.nojekyll
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
