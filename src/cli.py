@@ -288,9 +288,14 @@ def _connection(args: argparse.Namespace) -> tuple[str, str, str]:
     return api_url, api_key, scope_id
 
 
-def _receipt(api_url: str, headers: dict[str, str], claim_id: str, deliveries: int = 3) -> str:
+def _explain_with_deliveries(api_url: str, headers: dict[str, str], claim_id: str, deliveries: int = 3) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     explanation = request_json(api_url, f"/claims/{UUID(claim_id)}/explain", headers=headers)
     details = [request_json(api_url, f"/operator/retrievals/{item['id']}", headers=headers) for item in explanation.get("retrievals", [])[-deliveries:]]
+    return explanation, details
+
+
+def _receipt(api_url: str, headers: dict[str, str], claim_id: str, deliveries: int = 3) -> str:
+    explanation, details = _explain_with_deliveries(api_url, headers, claim_id, deliveries)
     return render_receipt(explanation, details)
 
 
@@ -313,13 +318,21 @@ def _why_command(args: argparse.Namespace) -> int:
     api_url, api_key, scope_id = _connection(args)
     headers = {"X-API-Key": api_key}
     query = " ".join(args.query).strip()
+    as_json = getattr(args, "as_json", False)
     try:
         claim_ids = [str(UUID(query))]
     except ValueError:
         claim_ids = [str(item["id"]) for item in _find_claims(api_url, headers, scope_id, query, args.limit)]
     if not claim_ids:
-        print(f"No memory in this scope matches “{query}”.")
+        print("[]" if as_json else f"No memory in this scope matches “{query}”.")
         return 1
+    if as_json:
+        payload = []
+        for claim_id in claim_ids:
+            explanation, details = _explain_with_deliveries(api_url, headers, claim_id)
+            payload.append({"explanation": explanation, "deliveries": details})
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return 0
     print("\n\n".join(_receipt(api_url, headers, claim_id) for claim_id in claim_ids))
     return 0
 
@@ -703,6 +716,7 @@ def build_parser() -> argparse.ArgumentParser:
     why.add_argument("--config", help="Protected Provena connection JSON file.")
     why.add_argument("--api-url", default=os.getenv("PROVENA_API_URL", DEFAULT_API_URL))
     why.add_argument("--limit", type=int, default=3, help="Show at most this many matching memories.")
+    why.add_argument("--json", dest="as_json", action="store_true", help="Print a JSON array of matching claims (explain response plus delivery details) and nothing else.")
     why.set_defaults(handler=_why_command)
 
     demo = commands.add_parser("demo", help="Show in 30 seconds why receipts matter, in a separate demo project.")

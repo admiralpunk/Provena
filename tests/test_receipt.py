@@ -61,3 +61,33 @@ def test_why_searches_without_recording_an_agent_retrieval(monkeypatch, tmp_path
     assert cli._why_command(Namespace(query=["merge", "policy"], host=None, config=str(config), api_url="http://x", limit=3)) == 0
     assert all(not path.startswith("/claims?") for path in paths)
     assert "PROVENA RECEIPT" in capsys.readouterr().out
+
+
+def test_why_json_prints_explain_response_and_deliveries(monkeypatch, tmp_path, capsys):
+    from provena import cli
+
+    paths = []
+    explanation = _explanation(retrievals=[{"id": "r1", "created_at": "2026-11-27T15:30:00Z"}])
+    delivery = {"retrieval": {"query_text": "how to merge?", "method": "fulltext", "created_at": "2026-11-27T15:30:00Z"}}
+
+    def fake(url, path, **kwargs):
+        paths.append(path)
+        if path.startswith("/operator/claims"):
+            return {"items": [{"id": CLAIM_ID}]}
+        if path.endswith("/explain"):
+            return explanation
+        if path == "/operator/retrievals/r1":
+            return delivery
+        raise AssertionError(path)
+
+    monkeypatch.setattr("provena.cli.request_json", fake)
+    config = tmp_path / "c.json"
+    config.write_text(json.dumps({"api_url": "http://m.test", "api_key": "k", "scope_id": "22222222-2222-4222-8222-222222222222"}))
+    assert cli._why_command(Namespace(query=["merge", "policy"], host=None, config=str(config), api_url="http://x", limit=3, as_json=True)) == 0
+    captured = capsys.readouterr()
+    assert captured.out == json.dumps([{"explanation": explanation, "deliveries": [delivery]}], indent=2, ensure_ascii=False) + "\n"
+    assert "PROVENA RECEIPT" not in captured.out
+    assert captured.err == ""
+    assert all(not path.startswith("/claims?") for path in paths)
+    assert any(path.startswith("/operator/claims") for path in paths)
+    assert "/operator/retrievals/r1" in paths

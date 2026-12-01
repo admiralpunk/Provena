@@ -7,6 +7,7 @@ All notable user-facing changes are recorded here. Provena follows semantic vers
 ### Added
 
 - A Codex plugin. `codex plugin marketplace add admiralpunk/Provena` and `codex plugin add provena@provena` install the MCP server, the capture and recall hooks, and the `status` and `why` skills. `provena quickstart codex --plugin` and `provena connect codex --plugin` write the connection file and remove Provena hooks and the MCP server that an earlier quickstart added to `~/.codex`, so no turn is captured twice (ADR 0027).
+- `provena why --json <query>` prints a JSON array of matching claims (the explain response plus delivery details) and nothing else on stdout. Human-readable receipts are unchanged without the flag, and the lookup still uses the operator API so it records no agent retrieval.
 
 ### Fixed
 
