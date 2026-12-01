@@ -1,5 +1,22 @@
 import type { OperatorClaim } from "./types";
 
+export function retrievalMethod(method: string) {
+  switch (method) {
+    case "exact":
+      return { label: "Exact", tone: "active", description: "Matches the requested scope and filters." } as const;
+    case "semantic":
+      return { label: "Semantic", tone: "verified", description: "Searches using embeddings." } as const;
+    case "fulltext":
+      return {
+        label: "Keyword fallback",
+        tone: "candidate",
+        description: "Keyword search used because embedding models were not configured or not ready.",
+      } as const;
+    default:
+      return { label: method, tone: "neutral", description: "Recorded retrieval method." } as const;
+  }
+}
+
 export type ClaimRow = {
   id: string;
   title: string;
