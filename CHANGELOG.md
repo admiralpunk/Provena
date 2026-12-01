@@ -4,6 +4,10 @@ All notable user-facing changes are recorded here. Provena follows semantic vers
 
 ## [Unreleased]
 
+### Added
+
+- `provena why --json <query>` prints a JSON array of matching claims (the explain response plus delivery details) and nothing else on stdout. Human-readable receipts are unchanged without the flag, and the lookup still uses the operator API so it records no agent retrieval.
+
 ## [0.1.18] - 2026-11-28
 
 ### Added
