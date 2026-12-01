@@ -4,6 +4,14 @@ All notable user-facing changes are recorded here. Provena follows semantic vers
 
 ## [Unreleased]
 
+### Added
+
+- A Codex plugin. `codex plugin marketplace add admiralpunk/Provena` and `codex plugin add provena@provena` install the MCP server, the capture and recall hooks, and the `status` and `why` skills. `provena quickstart codex --plugin` and `provena connect codex --plugin` write the connection file and remove Provena hooks and the MCP server that an earlier quickstart added to `~/.codex`, so no turn is captured twice (ADR 0027).
+
+### Fixed
+
+- The setup hint for Gemini CLI no longer suggests `--plugin`, which only Claude Code and Codex support.
+
 ## [0.1.18] - 2026-11-28
 
 ### Added

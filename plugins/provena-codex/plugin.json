@@ -1,0 +1,26 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "provena",
+  "version": "0.1.18",
+  "description": "Agent memory with receipts: capture Codex turns as append-only evidence, recall attributed context, and explain why any memory exists.",
+  "author": {
+    "name": "admiralpunk",
+    "url": "https://github.com/admiralpunk"
+  },
+  "homepage": "https://admiralpunk.github.io/Provena/",
+  "repository": "https://github.com/admiralpunk/Provena",
+  "license": "MIT",
+  "keywords": ["memory", "agent-memory", "provenance", "mcp", "self-hosted", "audit"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Provena",
+        "shortDescription": "Self-hosted agent memory with receipts",
+        "longDescription": "Provena records what you and Codex say as append-only evidence, recalls attributed memory on each prompt, and explains where any memory came from. Assistant-inferred facts stay low authority until a human approves them. Requires a running Provena service: run `provena quickstart codex --plugin` first.",
+        "developerName": "admiralpunk",
+        "category": "Productivity",
+        "websiteURL": "https://admiralpunk.github.io/Provena/"
+      }
+    }
+  }
+}

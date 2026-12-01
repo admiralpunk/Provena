@@ -16,7 +16,7 @@ from typing import Any, Sequence
 from uuid import UUID
 
 from .integrations.connection_config import SUPPORTED_CONNECTION_HOSTS, default_config_home, load_connection_environment, load_host_connection, setup_hint
-from .integrations.host_setup import claude_duplicate_capture, install_claude_plugin_connection, install_host
+from .integrations.host_setup import PLUGIN_HOSTS, claude_duplicate_capture, install_host, install_plugin_connection
 from . import local_server
 from .receipt import render_receipt
 from .quickstart import DEFAULT_MODELS, HOST_OLLAMA_URL, api_reaches_ollama, choose_model_mode, default_state_dir, host_ollama_models, missing_models, prepare_release, pull_host_models_in_background, require_local_tools, start_core, start_memory_and_console, update_env, wait_until_ready
@@ -178,15 +178,22 @@ DUPLICATE_CAPTURE_WARNING = (
     "Claude Code has both the Provena plugin and user-scoped Provena hooks, so each turn is captured twice. "
     "Run `provena connect claude --plugin` to remove the user-scoped hooks."
 )
-PLUGIN_INSTALL_INSTRUCTION = (
-    "In Claude Code, run `/plugin marketplace add admiralpunk/Provena` and then "
-    "`/plugin install provena@provena`, and restart Claude Code."
-)
+PLUGIN_INSTALL_INSTRUCTIONS = {
+    "claude": (
+        "In Claude Code, run `/plugin marketplace add admiralpunk/Provena` and then "
+        "`/plugin install provena@provena`, and restart Claude Code."
+    ),
+    "codex": (
+        "Run `codex plugin marketplace add admiralpunk/Provena` and `codex plugin add provena@provena`, "
+        "then start Codex, open /hooks, trust the Provena hooks, and start a new session."
+    ),
+}
+HOST_NAMES = {"claude": "Claude Code", "codex": "Codex"}
 
 
 def _require_plugin_host(client: str) -> None:
-    if client != "claude":
-        raise RuntimeError("--plugin is only available for claude")
+    if client not in PLUGIN_HOSTS:
+        raise RuntimeError(f"--plugin is only available for {' and '.join(PLUGIN_HOSTS)}")
 
 
 def _warn_if_duplicate_capture() -> None:
@@ -237,9 +244,9 @@ def _connect_command(args: argparse.Namespace) -> int:
     if getattr(args, "plugin", False):
         _require_plugin_host(args.client)
         _doctor_command(args)
-        prepared = install_claude_plugin_connection(args.api_url, api_key, scope_id)
+        prepared = install_plugin_connection(args.client, args.api_url, api_key, scope_id)
         print(json.dumps({"status": "ready_for_plugin", "client": args.client, **prepared}, indent=2))
-        print(PLUGIN_INSTALL_INSTRUCTION, file=sys.stderr)
+        print(PLUGIN_INSTALL_INSTRUCTIONS[args.client], file=sys.stderr)
         return 0
     if args.install:
         if args.client == "generic":
@@ -596,8 +603,8 @@ def _quickstart_command(args: argparse.Namespace) -> int:
         host_models=host_models,
     )
     if getattr(args, "plugin", False):
-        installed = install_claude_plugin_connection(api_url, agent_key, scope_id)
-        print("Prepared the connection file for the Provena Claude Code plugin.")
+        installed = install_plugin_connection(args.client, api_url, agent_key, scope_id)
+        print(f"Prepared the connection file for the Provena {HOST_NAMES[args.client]} plugin.")
     else:
         installed = install_host(
             args.client,
@@ -628,7 +635,7 @@ def _quickstart_command(args: argparse.Namespace) -> int:
             indent=2,
         )
     )
-    print(PLUGIN_INSTALL_INSTRUCTION if getattr(args, "plugin", False) else _host_restart_instruction(args.client), file=sys.stderr)
+    print(PLUGIN_INSTALL_INSTRUCTIONS[args.client] if getattr(args, "plugin", False) else _host_restart_instruction(args.client), file=sys.stderr)
     if not (no_docker and mode == "none" and not getattr(args, "no_local_models", False)):
         print(MODEL_MODE_NOTES[mode].format(client=args.client), file=sys.stderr)
     if no_docker:
@@ -667,7 +674,7 @@ def build_parser() -> argparse.ArgumentParser:
     connect.add_argument("--api-key", default=os.getenv("PROVENA_API_KEY"))
     connect.add_argument("--scope-id", default=os.getenv("PROVENA_SCOPE_ID"))
     connect.add_argument("--install", action="store_true", help="Install MCP plus automatic capture and retrieval hooks.")
-    connect.add_argument("--plugin", action="store_true", help="Claude Code only: write the connection file for the Provena plugin instead of user-scoped hooks.")
+    connect.add_argument("--plugin", action="store_true", help="Claude Code and Codex only: write the connection file for the Provena plugin instead of user-scoped hooks.")
     connect.set_defaults(handler=_connect_command)
 
     quickstart = commands.add_parser("quickstart", help="Start local Provena and configure automatic agent memory.")
@@ -676,7 +683,7 @@ def build_parser() -> argparse.ArgumentParser:
     quickstart.add_argument("--no-docker", action="store_true", help="Run PostgreSQL and the API as local processes using your system PostgreSQL 16+ with pgvector (ADR 0026).")
     quickstart.add_argument("--organization", default="Local development")
     quickstart.add_argument("--project", default="provena-demo")
-    quickstart.add_argument("--plugin", action="store_true", help="Claude Code only: prepare the Provena plugin instead of installing user-scoped hooks.")
+    quickstart.add_argument("--plugin", action="store_true", help="Claude Code and Codex only: prepare the Provena plugin instead of installing user-scoped hooks.")
     models = quickstart.add_mutually_exclusive_group()
     models.add_argument("--no-local-models", action="store_true", help="Run without Ollama: record every turn and recall with keyword search.")
     models.add_argument("--wait-for-models", action="store_true", help="Block until the local models finish downloading (previous behaviour).")

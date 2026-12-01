@@ -64,10 +64,14 @@ def host_connection_path(host: str, environ: Mapping[str, str] | None = None) ->
     return default_config_home(environ) / "provena" / f"{host}.json"
 
 
+PLUGIN_HOSTS = ("claude", "codex")
+
+
 def setup_hint(host: str) -> str:
+    quickstart, connect = ("--plugin", "--plugin") if host in PLUGIN_HOSTS else ("", "--install")
     return (
-        f"Provena is not set up for {host} yet: run `provena quickstart {host} --plugin` "
-        f"for a local service, or `provena connect {host} --plugin` for an existing one."
+        f"Provena is not set up for {host} yet: run `{f'provena quickstart {host} {quickstart}'.strip()}` "
+        f"for a local service, or `provena connect {host} {connect}` for an existing one."
     )
 
 
