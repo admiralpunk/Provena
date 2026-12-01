@@ -26,6 +26,7 @@ def main() -> None:
     frontend_lock_version = frontend_lock["version"]
     server = json.loads((ROOT / "server.json").read_text())
     plugin = json.loads((ROOT / "plugins/provena/.claude-plugin/plugin.json").read_text())
+    codex_plugin = json.loads((ROOT / "plugins/provena-codex/plugin.json").read_text())
     deploy_env = (ROOT / "deploy/.env.example").read_text()
     readme = (ROOT / "README.md").read_text()
     pypi_readme = (ROOT / "PYPI.md").read_text()
@@ -39,6 +40,7 @@ def main() -> None:
         "server.json": server["version"],
         "server.json package": server["packages"][0]["version"],
         "plugins/provena/.claude-plugin/plugin.json": plugin["version"],
+        "plugins/provena-codex/plugin.json": codex_plugin["version"],
     }
     mismatches = [f"{source} has {value}, expected {package_version}" for source, value in expected.items() if value != package_version]
 

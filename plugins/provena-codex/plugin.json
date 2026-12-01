@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "provena",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "Agent memory with receipts: capture Codex turns as append-only evidence, recall attributed context, and explain why any memory exists.",
   "author": {
     "name": "admiralpunk",

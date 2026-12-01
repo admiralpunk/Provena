@@ -25,7 +25,7 @@ Update the version in:
 - `pyproject.toml`
 - `frontend/package.json` and `frontend/package-lock.json`
 - `server.json`, including its package version
-- `plugins/provena/.claude-plugin/plugin.json`
+- `plugins/provena/.claude-plugin/plugin.json` and `plugins/provena-codex/plugin.json`
 - `deploy/.env.example`
 - `CHANGELOG.md`
 
@@ -53,7 +53,7 @@ docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --qu
 Create the release only from a reviewed commit with green CI:
 
 ```bash
-VERSION=0.1.18
+VERSION=0.1.19
 git tag -a "v${VERSION}" -m "Provena ${VERSION}"
 git push origin "v${VERSION}"
 ```

@@ -4,6 +4,8 @@ All notable user-facing changes are recorded here. Provena follows semantic vers
 
 ## [Unreleased]
 
+## [0.1.19] - 2026-12-01
+
 ### Added
 
 - A Codex plugin. `codex plugin marketplace add admiralpunk/Provena` and `codex plugin add provena@provena` install the MCP server, the capture and recall hooks, and the `status` and `why` skills. `provena quickstart codex --plugin` and `provena connect codex --plugin` write the connection file and remove Provena hooks and the MCP server that an earlier quickstart added to `~/.codex`, so no turn is captured twice (ADR 0027).
@@ -186,7 +188,11 @@ All notable user-facing changes are recorded here. Provena follows semantic vers
 - Next.js operator console for overview, review, conflicts, retrievals, scopes, integrations, audit, and settings.
 - Versioned self-hosted Compose deployment and public release automation.
 
-[Unreleased]: https://github.com/admiralpunk/Provena/compare/v0.1.15...HEAD
+[Unreleased]: https://github.com/admiralpunk/Provena/compare/v0.1.19...HEAD
+[0.1.19]: https://github.com/admiralpunk/Provena/compare/v0.1.18...v0.1.19
+[0.1.18]: https://github.com/admiralpunk/Provena/compare/v0.1.17...v0.1.18
+[0.1.17]: https://github.com/admiralpunk/Provena/compare/v0.1.16...v0.1.17
+[0.1.16]: https://github.com/admiralpunk/Provena/compare/v0.1.15...v0.1.16
 [0.1.15]: https://github.com/admiralpunk/Provena/compare/v0.1.14...v0.1.15
 [0.1.14]: https://github.com/admiralpunk/Provena/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/admiralpunk/Provena/compare/v0.1.12...v0.1.13
