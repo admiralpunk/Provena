@@ -4,6 +4,12 @@ All notable user-facing changes are recorded here. Provena follows semantic vers
 
 ## [Unreleased]
 
+### Fixed
+
+- `provena demo` wraps its text at word boundaries to fit the terminal, instead of letting long lines break mid-word.
+- Running `provena demo` twice within the same second no longer fails: each demo project name now has a short random suffix.
+- `POST /projects` with a name that already exists in the organization returns 409 with a clear message instead of a 500 error.
+
 ## [0.1.19] - 2026-12-01
 
 ### Added

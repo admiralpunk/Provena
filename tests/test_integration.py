@@ -48,6 +48,16 @@ def project(client, headers):
     return response.json()
 
 
+def test_duplicate_project_name_is_a_conflict_not_a_server_error(client):
+    organization, headers = tenant(client)
+    project(client, headers)
+    duplicate = client.post("/projects", headers=headers, json={"name": "sample"})
+    assert duplicate.status_code == 409, duplicate.text
+    assert "already exists" in duplicate.json()["detail"]
+    _, other_headers = tenant(client)
+    assert client.post("/projects", headers=other_headers, json={"name": "sample"}).status_code == 201
+
+
 def event(client, headers, scope_id, value="PostgreSQL"):
     response = client.post("/events", headers=headers, json={"scope_id": scope_id, "source_kind": "user_statement", "payload": {"text": f"Production uses {value}"}})
     assert response.status_code == 201, response.text

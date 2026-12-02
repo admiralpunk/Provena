@@ -355,33 +355,47 @@ DEMO_FACTS = (
 
 def _demo_command(args: argparse.Namespace) -> int:
     """A scripted, self-contained scenario in its own project; real memory is never touched."""
+    import textwrap
     from datetime import datetime, timezone
+    from uuid import uuid4
+
+    width = max(40, min(shutil.get_terminal_size((100, 24)).columns, 100) - 1)
+
+    def say(text: str, indent: str = "", hanging: str | None = None) -> None:
+        # Wrap at word boundaries so a narrow terminal never splits a word.
+        subsequent = indent if hanging is None else hanging
+        print(textwrap.fill(text, width, initial_indent=indent, subsequent_indent=subsequent, break_long_words=False, break_on_hyphens=False))
 
     api_url, api_key, _ = _connection(args)
     headers = {"X-API-Key": api_key}
-    name = f"provena-demo {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S}"
+    name = f"provena-demo {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S} {uuid4().hex[:6]}"
     scope_id = str(request_json(api_url, "/projects", method="POST", body={"name": name}, headers=headers)["scope_id"])
-    print(f"Created a separate demo project, “{name}”. Your real memory is not touched.\n")
+    say(f"Created a separate demo project, “{name}”. Your real memory is not touched.")
+    print()
 
     saved = []
     for fact in DEMO_FACTS:
         body = {"scope_id": scope_id, "source_kind": fact["source_kind"], "text": fact["text"], "proposition": fact["proposition"]}
         saved.append(request_json(api_url, "/memories", method="POST", body=body, headers=headers))
-        print(f"{fact['label']}:\n  “{fact['text']}”\n")
+        print(f"{fact['label']}:")
+        say(f"“{fact['text']}”", "  ", "   ")
+        print()
 
     question = "How should I indent and merge this pull request?"
     from urllib.parse import urlencode
 
     recalled = request_json(api_url, f"/claims?{urlencode({'scope_id': scope_id, 'q': question, 'limit': 5})}", headers=headers)
-    print(f"A later session asks: “{question}”")
-    print("A store without sources would return two plain facts. Provena returns both, labeled with their source and status:\n")
+    say(f"A later session asks: “{question}”")
+    say("A store without sources would return two plain facts. Provena returns both, labeled with their source and status:")
+    print()
     for claim in recalled.get("claims", []):
         kinds = ", ".join(sorted({source["source_kind"] for source in claim.get("sources", [])}))
-        print(f"  {claim['subject']}.{claim['predicate']} = {json.dumps(claim['value'])}  [{claim['status']}, from {kinds}]")
+        say(f"{claim['subject']}.{claim['predicate']} = {json.dumps(claim['value'])}  [{claim['status']}, from {kinds}]", "  ", "    ")
     print("\nAnd anyone can ask why. The two receipts:\n")
     print("\n\n".join(_receipt(api_url, headers, str(item["claim"]["id"])) for item in saved))
-    print(
-        "\nThe planted rule never came from you, and no human approved either memory. Neither memory can grant "
+    print()
+    say(
+        "The planted rule never came from you, and no human approved either memory. Neither memory can grant "
         "permission to act, and only a reviewer credential can promote one. Review them in the console, or "
         f"inspect again with: provena why {saved[1]['claim']['id']}"
     )
