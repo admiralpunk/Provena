@@ -178,6 +178,8 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
 
     @app.post("/projects", status_code=201)
     def create_project(body: NameIn, db: Db, org: Tenant):
+        if db.scalar(select(Project.id).where(Project.organization_id == org, Project.name == body.name)) is not None:
+            raise HTTPException(409, "a project with this name already exists in the organization")
         project = Project(organization_id=org, name=body.name)
         db.add(project)
         db.flush()

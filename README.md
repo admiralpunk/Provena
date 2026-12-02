@@ -38,6 +38,12 @@ In Provena:
 
 A [memory-poisoning benchmark](benchmarks/poisoning/) checks these properties on every CI run: 127 of 127 checks pass across 23 attempts to plant facts, smuggle instructions, leak across projects, and contradict the user. It also states plainly what Provena does not do: it labels a planted fact rather than blocking it.
 
+See it in 30 seconds with `provena demo`. It runs in a separate demo project, records a preference you stated and a rule planted by a web page, and prints a receipt for each:
+
+<p align="center">
+  <img src="docs/assets/provena-demo.gif" width="800" alt="provena demo in a terminal: a stated preference and a planted pull-request rule are both recalled, labeled as unreviewed candidates, and the planted rule's receipt warns that it came from the assistant's own words, not from the user">
+</p>
+
 An example `memory_explain` trail, abridged:
 
 ```text
