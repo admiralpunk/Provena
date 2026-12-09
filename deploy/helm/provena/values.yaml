@@ -1,0 +1,78 @@
+image:
+  repository: ghcr.io/admiralpunk/provena-server
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+
+# DATABASE_URL (postgresql+psycopg://...) and BOOTSTRAP_TOKEN come from a Secret.
+# Use an existing Secret in production; `create: true` is for trying the chart.
+secret:
+  existingSecret: ""
+  create: false
+  databaseUrl: ""
+  bootstrapToken: ""
+
+# Plain settings passed as environment variables (see src/config.py).
+config:
+  MEMORY_PROVIDER: none
+  RETRIEVAL_MODE: auto
+  REDACTION: secrets_and_pii
+
+# Extra environment, for example OLLAMA_BASE_URL or an OPENAI_API_KEY secretKeyRef.
+extraEnv: []
+
+# ADR 0030. Leave the endpoint empty to keep telemetry off.
+otel:
+  endpoint: ""
+  serviceName: provena-api
+
+# Run `alembic upgrade head` as a pre-install/pre-upgrade hook, once per release,
+# instead of in every replica.
+migrations:
+  enabled: true
+  backoffLimit: 2
+  activeDeadlineSeconds: 1800
+
+service:
+  type: ClusterIP
+  port: 8000
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: provena.example.com
+      paths: ["/"]
+  tls: []
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    memory: 512Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  # The image's user is named, so Kubernetes needs a numeric ID to verify non-root.
+  runAsUser: 10001
+  runAsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

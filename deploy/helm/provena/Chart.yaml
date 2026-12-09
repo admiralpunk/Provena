@@ -1,0 +1,9 @@
+apiVersion: v2
+name: provena
+description: Evidence-backed memory service for AI agents (API only; bring PostgreSQL 15+ with pgvector).
+type: application
+version: 0.1.0
+appVersion: "0.1.19"
+home: https://github.com/admiralpunk/Provena
+sources:
+  - https://github.com/admiralpunk/Provena

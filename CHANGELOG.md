@@ -8,6 +8,11 @@ All notable user-facing changes are recorded here. Provena follows semantic vers
 
 - Secrets and personal data are redacted before memory is stored. API keys and tokens (AWS, GitHub, GitLab, OpenAI, Anthropic, Slack, Stripe, Google, npm, Hugging Face), JWTs, private keys, credentials in URLs, `password=`-style values, email addresses and card numbers become `[REDACTED:<kind>]` in events, claims and audited retrieval queries. Events and claims record which kinds were removed, never the values. Set `REDACTION=secrets` to keep email addresses, or `off` to disable (ADR 0029).
 - `RETRIEVAL_MODE=hybrid` fuses full-text and semantic rankings with reciprocal-rank fusion and is audited as its own method. The default stays semantic-first because hybrid ranked lower on the new golden set (ADR 0028). The console shows a Hybrid badge.
+- A typed Python client, `provena.client`, in sync (`Provena`) and async (`AsyncProvena`) forms, with typed results and errors. It is checked with `mypy --strict` in CI against the built wheel. [Guide and deprecation policy](docs/sdk.md).
+- Optional OpenTelemetry, enabled by `pip install "provena-agent-memory[otel]"` and `OTEL_EXPORTER_OTLP_ENDPOINT`. It records traces for HTTP routes, retrievals, SQL statements and MCP tool calls, as one trace from tool call to SQL, plus recall-latency, method and redaction metrics. Telemetry never contains questions, claims or event text. `deploy/compose.otel.yaml` adds a local Grafana with a Provena dashboard (ADR 0030).
+- HNSW indexes for 384-, 768-, 1024- and 1536-dimension embeddings, built without blocking writes. On 200,000 claims stored on SSD, the median recall latency fell from 351 ms to about 110 ms, and each recall returns 99.2% of the exact top 5 on real embeddings (ADR 0031).
+- A Helm chart and a Terraform module for AWS (ECS Fargate, RDS PostgreSQL, HTTPS load balancer). Both run migrations once rather than in every replica.
+- A LangGraph example agent that treats a memory as established only when a human has reviewed it and its evidence has enough authority.
 - A retrieval-quality eval (`benchmarks/retrieval`): 250 questions over 260 developer memories, scored with recall@5, MRR, nDCG and hit@1 on real PostgreSQL. CI fails when test-split recall@5 drops below 0.90 or MRR@10 below 0.80.
 
 ### Changed

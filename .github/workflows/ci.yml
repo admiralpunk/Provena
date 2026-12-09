@@ -40,10 +40,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - run: python -m pip install --upgrade pip
-      - run: python -m pip install -e ".[test]"
+      - run: python -m pip install -e ".[test,otel]" "mypy>=1.13" "langgraph>=1,<2"
       - run: alembic upgrade head
       - run: alembic check
       - run: pytest -q
+      - run: mypy --strict src/client.py
       - run: python scripts/check_release.py
       - run: python scripts/check_docs_links.py
 
@@ -158,6 +159,31 @@ jobs:
           python -m pip install "${wheel}"
           provena --version
           python -c "import provena.integrations.mcp_server"
+      - name: Type-check the client from the installed wheel, as a user would
+        run: |
+          python -m pip install "mypy>=1.13"
+          cd "$RUNNER_TEMP" && mypy --strict "$GITHUB_WORKSPACE/examples/sdk_quickstart.py"
+
+  deploy-manifests:
+    name: Helm chart and Terraform module
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+      - uses: hashicorp/setup-terraform@v4
+      - name: Helm lint and render
+        run: |
+          helm lint deploy/helm/provena --set secret.existingSecret=provena
+          helm template ci deploy/helm/provena --set secret.existingSecret=provena > /dev/null
+          helm template ci deploy/helm/provena --set secret.create=true --set secret.databaseUrl=postgresql+psycopg://u:p@db/provena --set secret.bootstrapToken=t --set ingress.enabled=true --set otel.endpoint=http://collector:4318 > /dev/null
+          ! helm template ci deploy/helm/provena 2>/dev/null  # refuses to render without a secret
+      - name: Terraform format, validate and plan tests (mock providers, no AWS account)
+        working-directory: deploy/terraform/aws
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
+          terraform test
 
   compose:
     name: Release Compose
@@ -167,6 +193,8 @@ jobs:
       - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml config --quiet
       - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml -f deploy/compose.ollama.yaml config --quiet
       - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml -f deploy/compose.host-ollama.yaml config --quiet
+      - run: docker compose --env-file deploy/.env.example -f deploy/compose.yaml -f deploy/compose.otel.yaml config --quiet
+      - run: python3 -c "import json; json.load(open('deploy/observability/provena-dashboard.json'))"
       # Build the API image so packaging changes that break the container fail here, not at release.
       - run: docker build --tag provena-server:ci .
       - run: docker run --rm --entrypoint python provena-server:ci -c "import provena.api, provena.local_server; print(provena.local_server.migrations_location())"

@@ -1,6 +1,7 @@
 """ADR 0028 hybrid retrieval and ADR 0029 redaction, end to end on real PostgreSQL."""
 
 import os
+import uuid
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,7 +12,8 @@ from provena.api import Settings, create_app
 pytestmark = pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="requires TEST_DATABASE_URL")
 
 BOOTSTRAP = "test-bootstrap-secret"
-TOKEN = "ghp_" + "Z" * 36  # assembled so the file holds no scanner-shaped token literal
+# Unique per run, so the leak check below cannot see rows that other tests stored on purpose.
+TOKEN = "ghp_" + (uuid.uuid4().hex + uuid.uuid4().hex)[:36]
 
 
 class KeywordEmbedder:
@@ -122,5 +124,6 @@ def test_secrets_level_keeps_email_and_off_stores_verbatim():
         assert claim["value"] == {"email": "ana@example.com"} and claim["redactions"] == []
     with _client(redaction="off") as client:
         agent, scope = _workspace(client)
-        claim = _remember(client, agent, scope, "pasted key", "project", "key", {"token": TOKEN})["claim"]
-        assert claim["value"] == {"token": TOKEN}
+        verbatim = "ghp_" + (uuid.uuid4().hex + uuid.uuid4().hex)[:36]
+        claim = _remember(client, agent, scope, "pasted key", "project", "key", {"token": verbatim})["claim"]
+        assert claim["value"] == {"token": verbatim}

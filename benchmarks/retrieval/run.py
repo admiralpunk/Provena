@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from harness import Config, run  # noqa: E402
+from harness import Config, run
 
 METRICS = ["recall@5", "mrr@10", "ndcg@5", "hit@1", "precision@5"]
 

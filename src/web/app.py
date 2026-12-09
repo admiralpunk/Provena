@@ -7,6 +7,7 @@ from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from sqlalchemy import String, cast, create_engine, false, func, literal_column, or_, select, text
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -23,6 +24,7 @@ from ..core.domain import (
     ScopeKind,
     SourceKind,
 )
+from .. import observability
 from ..core.redaction import redact_text, redact_value, summary as redaction_summary
 from ..memory.intelligence import (
     MemoryIntelligence,
@@ -66,6 +68,8 @@ from .schemas import (
 
 
 RRF_K = 60
+# One partial HNSW index per size (migration f3a9c5d7e124); other sizes are searched exactly.
+INDEXED_DIMENSIONS = (384, 768, 1024, 1536)
 HYBRID_DEPTH = 50
 
 
@@ -81,6 +85,8 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
     engine = create_engine(settings.database_url, pool_pre_ping=True)
     factory = sessionmaker(engine, expire_on_commit=False)
     app = FastAPI(title="Provena", version="0.1.19")
+    if observability.configure("provena-api"):
+        observability.instrument_api(app, engine)
 
     def db_session():
         with factory() as db:
@@ -234,6 +240,7 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
         actor_ref, actor_found = redact_text(body.actor_ref, settings.redaction) if body.actor_ref else (body.actor_ref, None)
         if actor_found:
             found += actor_found
+        observability.record_redactions(found)
         if len(json.dumps(payload).encode()) > 65536:
             raise HTTPException(413, "event payload exceeds 64 KiB")
         authority = SOURCE_AUTHORITY[CredentialRole(principal.role)].get(body.source_kind)
@@ -261,6 +268,7 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
         predicate, predicate_found = redact_text(body.predicate, settings.redaction)
         value, found = redact_value(body.value, settings.redaction)
         found += subject_found + predicate_found
+        observability.record_redactions(found)
         row = Claim(organization_id=org, scope_id=body.scope_id, subject=subject[:300], predicate=predicate[:200], value=value, status=ClaimStatus.CANDIDATE.value, valid_from=body.valid_from, valid_to=body.valid_to, redactions=redaction_summary(found))
         db.add(row)
         db.flush()
@@ -485,6 +493,23 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
         document = func.to_tsvector(english, Claim.subject + " " + func.replace(Claim.predicate, "_", " ")).op("||")(func.to_tsvector(english, Claim.value))
         return query.where(document.op("@@")(terms)).order_by(func.ts_rank(document, terms).desc(), Claim.recorded_at.desc())
 
+    def allow_iterative_index_scan(db: Session) -> None:
+        """Let HNSW keep scanning until tenant and scope filters yield enough rows (pgvector 0.8+).
+
+        Without it an index scan returns at most ef_search candidates before filtering, so a
+        small scope inside a large table could get fewer results than exist. strict_order keeps
+        results exactly ordered by distance. Older pgvector rejects the setting; then the
+        planner's choice stands, as before this change.
+        """
+        try:
+            with db.begin_nested():
+                db.execute(text("SELECT set_config('hnsw.iterative_scan', 'strict_order', true)"))
+                # ADR 0031: on real embeddings, 100 returns 99.2% of the exact top 5 (default 40:
+                # 96.8%) at the same query time.
+                db.execute(text("SELECT set_config('hnsw.ef_search', '100', true)"))
+        except Exception:
+            pass
+
     def hybrid_rank(db: Session, semantic, fulltext, limit: int) -> list[Claim]:
         """Fuse semantic and full-text rankings with reciprocal-rank fusion (ADR 0028).
 
@@ -501,6 +526,25 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
         ordered = sorted(claims.values(), key=lambda claim: (-scores[claim.id], -claim.recorded_at.timestamp(), str(claim.id)))
         return ordered[:limit]
 
+    def rank_claims(db: Session, query, q: str | None, limit: int) -> tuple[list[Claim], str]:
+        """Rank eligible claims for an agent query and name the method used (ADR 0025, 0028)."""
+        if not q:
+            return list(db.scalars(query.order_by(Claim.recorded_at.desc(), Claim.id).limit(limit)).all()), "exact"
+        mode = settings.retrieval_mode
+        vector = query_vector(q) if mode != "fulltext" else None
+        if mode in ("semantic", "hybrid") and vector is None:
+            raise HTTPException(503, f"{mode} retrieval requested but no embedding is available")
+        if vector is None:
+            return list(db.scalars(fulltext_match(query, q, db).limit(limit)).all()), "fulltext"
+        dims = len(vector)
+        # The cast matches the partial index expression so the planner can use HNSW.
+        column = cast(ClaimEmbedding.embedding, Vector(dims)) if dims in INDEXED_DIMENSIONS else ClaimEmbedding.embedding
+        allow_iterative_index_scan(db)
+        semantic = query.join(ClaimEmbedding, (ClaimEmbedding.organization_id == Claim.organization_id) & (ClaimEmbedding.claim_id == Claim.id)).where(ClaimEmbedding.model == intelligence.embedding_model, ClaimEmbedding.dimensions == dims).order_by(column.cosine_distance(vector), Claim.recorded_at.desc())
+        if mode == "hybrid":
+            return hybrid_rank(db, semantic, fulltext_match(query, q, db), limit), "hybrid"
+        return list(db.scalars(semantic.limit(limit)).all()), "semantic"
+
     @app.get("/claims")
     def retrieve_claims(scope_id: UUID, db: Db, org: Tenant, principal: Principal, predicate: str | None = None, q: str | None = Query(default=None, min_length=1, max_length=2000), limit: int = Query(default=50, ge=1, le=100)):
         require(db.scalar(select(Scope).where(Scope.organization_id == org, Scope.id == scope_id)), "scope")
@@ -508,30 +552,15 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
         query = select(Claim).where(Claim.organization_id == org, Claim.scope_id == scope_id, Claim.status.in_(eligible))
         if predicate:
             query = query.where(Claim.predicate == predicate)
-        method = "exact"
-        rows: list[Claim] | None = None
         if q:
             # Stored memory is redacted, so a raw secret in the query can never match; never audit it either.
             q, _ = redact_text(q, settings.redaction)
-            mode = settings.retrieval_mode
-            vector = query_vector(q) if mode != "fulltext" else None
-            if mode in ("semantic", "hybrid") and vector is None:
-                raise HTTPException(503, f"{mode} retrieval requested but no embedding is available")
-            if vector is not None:
-                semantic = query.join(ClaimEmbedding, (ClaimEmbedding.organization_id == Claim.organization_id) & (ClaimEmbedding.claim_id == Claim.id)).where(ClaimEmbedding.model == intelligence.embedding_model, ClaimEmbedding.dimensions == len(vector)).order_by(ClaimEmbedding.embedding.cosine_distance(vector), Claim.recorded_at.desc())
-                if mode == "hybrid":
-                    rows = hybrid_rank(db, semantic, fulltext_match(query, q, db), limit)
-                    method = "hybrid"
-                else:
-                    query = semantic
-                    method = "semantic"
-            else:
-                query = fulltext_match(query, q, db)
-                method = "fulltext"
-        else:
-            query = query.order_by(Claim.recorded_at.desc(), Claim.id)
-        if rows is None:
-            rows = list(db.scalars(query.limit(limit)).all())
+        with observability.span("provena.retrieval", **{"provena.scope_id": str(scope_id), "provena.retrieval.limit": limit}) as current, observability.Timer() as timer:
+            rows, method = rank_claims(db, query, q, limit)
+            if current is not None:  # set before the span ends, or the SDK drops them
+                current.set_attribute("provena.retrieval.method", method)
+                current.set_attribute("provena.retrieval.results", len(rows))
+        observability.record_retrieval(method, len(rows), timer.seconds)
         retrieval = RetrievalEvent(organization_id=org, scope_id=scope_id, predicate=predicate, query_text=q, method=method, actor_ref=actor(principal))
         db.add(retrieval)
         db.flush()

@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
-
 from provena.api import Settings, create_app
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -153,7 +152,7 @@ def run(database_url: str, config: Config) -> dict[str, Any]:
 
 def percentiles(values: list[float]) -> dict[str, float]:
     ordered = sorted(values)
-    pick = lambda q: ordered[min(len(ordered) - 1, int(q * len(ordered)))]  # noqa: E731
+    pick = lambda q: ordered[min(len(ordered) - 1, int(q * len(ordered)))]
     return {"p50": round(pick(0.50), 2), "p95": round(pick(0.95), 2)}
 
 

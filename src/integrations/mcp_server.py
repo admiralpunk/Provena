@@ -1,7 +1,9 @@
 """Local stdio MCP adapter. All authority decisions remain in the REST API."""
 
 import argparse
+import functools
 import os
+from collections.abc import Callable
 from typing import Any, Literal
 from uuid import UUID
 
@@ -9,6 +11,7 @@ import httpx
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from .. import observability
 from .connection_config import SUPPORTED_CONNECTION_HOSTS, load_host_connection, setup_hint
 
 
@@ -37,7 +40,8 @@ class ProvenaHTTPClient:
 
     def request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         try:
-            response = self.http.request(method, f"{self.base_url}{path}", headers={"X-API-Key": self.api_key}, **kwargs)
+            headers = observability.inject_headers({"X-API-Key": self.api_key})
+            response = self.http.request(method, f"{self.base_url}{path}", headers=headers, **kwargs)
         except httpx.TimeoutException as error:
             raise ProvenaToolError(f"Provena service at {self.base_url} did not respond in time; run `provena status` to check it") from error
         except httpx.TransportError as error:
@@ -101,6 +105,17 @@ class ProvenaHTTPClient:
         return explanation
 
 
+def traced(tool: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+    """One span per MCP tool call; arguments are memory content, so they are not recorded."""
+
+    @functools.wraps(tool)
+    def call(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        with observability.span("mcp.tool", **{"mcp.tool.name": tool.__name__}):
+            return tool(*args, **kwargs)
+
+    return call
+
+
 def build_server(client: ProvenaHTTPClient) -> MCPServer:
     server = MCPServer(
         "Provena",
@@ -108,36 +123,43 @@ def build_server(client: ProvenaHTTPClient) -> MCPServer:
     )
 
     @server.tool()
+    @traced
     def memory_context(query: str, limit: int = 5) -> dict[str, Any]:
         """Get attributed, exact-scope memory context relevant to the current request, including candidate status and source authority."""
         return client.search(query=query, limit=limit)
 
     @server.tool()
+    @traced
     def memory_search(query: str | None = None, predicate: str | None = None, limit: int = 20) -> dict[str, Any]:
         """Retrieve semantically relevant reviewed or provisional claims with status, IDs, and source authority."""
         return client.search(query, predicate, limit)
 
     @server.tool()
+    @traced
     def memory_record_event(text: str, source_kind: Literal["assistant_inference", "hypothesis"] = "assistant_inference") -> dict[str, Any]:
         """Preserve agent-supplied source text as a low-authority event; this does not create a durable active claim."""
         return client.record_event(text, source_kind)
 
     @server.tool()
+    @traced
     def memory_capture_turn(role: Literal["user", "assistant"], text: str, session_ref: str | None = None) -> dict[str, Any]:
         """Capture and extract facts from one host conversation turn; output remains low-authority candidate memory."""
         return client.capture_turn(role, text, session_ref)
 
     @server.tool()
+    @traced
     def memory_remember(text: str, subject: str, predicate: str, value: dict[str, Any]) -> dict[str, Any]:
         """Atomically save an agent-supplied event and candidate claim; return IDs, authority, and status."""
         return client.remember(text, subject, predicate, value)
 
     @server.tool()
+    @traced
     def memory_propose_claim(event_id: str, subject: str, predicate: str, value: dict[str, Any], valid_from: str | None = None, valid_to: str | None = None) -> dict[str, Any]:
         """Create a candidate claim backed by an event in the configured scope. Human review is required to activate it."""
         return client.propose_claim(event_id, subject, predicate, value, valid_from, valid_to)
 
     @server.tool()
+    @traced
     def memory_explain(claim_id: str) -> dict[str, Any]:
         """Show the claim, original evidence, authority, review actions, conflicts, and retrieval history."""
         return client.explain(claim_id)
@@ -150,6 +172,7 @@ def main() -> None:
     parser.add_argument("--config", help="Protected Provena connection JSON file")
     parser.add_argument("--host", choices=SUPPORTED_CONNECTION_HOSTS, help="Use the connection file that onboarding wrote for this host")
     args = parser.parse_args()
+    observability.configure("provena-mcp")  # no-op unless the otel extra and an OTLP endpoint are set
     environment = load_host_connection(os.environ, args.config, args.host)
     if environment is None:
         raise SystemExit(setup_hint(args.host))
