@@ -23,6 +23,7 @@ def claim_view(row: Claim) -> dict:
         "subject": row.subject,
         "predicate": row.predicate,
         "value": row.value,
+        "redactions": row.redactions,
         "status": row.status,
         "status_version": row.status_version,
         "valid_from": row.valid_from,

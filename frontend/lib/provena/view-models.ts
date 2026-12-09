@@ -6,6 +6,8 @@ export function retrievalMethod(method: string) {
       return { label: "Exact", tone: "active", description: "Matches the requested scope and filters." } as const;
     case "semantic":
       return { label: "Semantic", tone: "verified", description: "Searches using embeddings." } as const;
+    case "hybrid":
+      return { label: "Hybrid", tone: "ephemeral", description: "Keyword and embedding rankings fused by reciprocal rank." } as const;
     case "fulltext":
       return {
         label: "Keyword fallback",

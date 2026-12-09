@@ -36,6 +36,7 @@ server = [
   "openai>=2,<4",
   "pgvector>=0.3,<1",
 ]
+eval = ["fastembed>=0.7,<1"]
 release = ["build>=1.2,<2", "setuptools>=75", "twine>=6,<8", "wheel>=0.45"]
 test = [
   "pytest>=8,<10",

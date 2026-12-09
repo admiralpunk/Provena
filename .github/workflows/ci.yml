@@ -47,6 +47,47 @@ jobs:
       - run: python scripts/check_release.py
       - run: python scripts/check_docs_links.py
 
+  retrieval-eval:
+    # ADR 0028: the golden set gates retrieval quality. Thresholds sit below the measured
+    # test-split values (recall@5 0.937, MRR@10 0.847) so only a real regression fails.
+    name: Retrieval eval (golden set)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: provena_eval
+          POSTGRES_USER: provena
+          POSTGRES_PASSWORD: provena_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U provena -d provena_eval"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://provena:provena_test@127.0.0.1:5432/provena_eval
+      TEST_DATABASE_URL: postgresql+psycopg://provena:provena_test@127.0.0.1:5432/provena_eval
+      FASTEMBED_CACHE_PATH: ${{ github.workspace }}/.fastembed
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/cache@v6
+        with:
+          path: .fastembed
+          key: fastembed-bge-small-en-v1.5
+      - run: python -m pip install -e ".[test,eval]"
+      - run: alembic upgrade head
+      - run: >-
+          python benchmarks/retrieval/run.py
+          --config semantic:fastembed:BAAI/bge-small-en-v1.5 --config fulltext
+          --gate recall@5=0.90 --gate mrr@10=0.80
+          --markdown "$GITHUB_STEP_SUMMARY"
+
   system-postgres:
     # ADR 0026: the Docker-free mode is supported only for PostgreSQL versions this job passes.
     name: System PostgreSQL ${{ matrix.postgres }} (no Docker)

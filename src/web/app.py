@@ -23,6 +23,7 @@ from ..core.domain import (
     ScopeKind,
     SourceKind,
 )
+from ..core.redaction import redact_text, redact_value, summary as redaction_summary
 from ..memory.intelligence import (
     MemoryIntelligence,
     OllamaMemoryIntelligence,
@@ -62,6 +63,10 @@ from .schemas import (
     SessionIn,
     StatusIn,
 )
+
+
+RRF_K = 60
+HYBRID_DEPTH = 50
 
 
 def create_app(settings: Settings | None = None, intelligence: MemoryIntelligence | None = None) -> FastAPI:
@@ -225,20 +230,24 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
             sess = require(db.scalar(select(AgentSession).where(AgentSession.organization_id == org, AgentSession.id == body.session_id)), "session")
             if sess.scope_id != body.scope_id:
                 raise HTTPException(422, "event and session scope differ")
-        if len(json.dumps(body.payload).encode()) > 65536:
+        payload, found = redact_value(body.payload, settings.redaction)
+        actor_ref, actor_found = redact_text(body.actor_ref, settings.redaction) if body.actor_ref else (body.actor_ref, None)
+        if actor_found:
+            found += actor_found
+        if len(json.dumps(payload).encode()) > 65536:
             raise HTTPException(413, "event payload exceeds 64 KiB")
         authority = SOURCE_AUTHORITY[CredentialRole(principal.role)].get(body.source_kind)
         if authority is None:
             raise HTTPException(403, "source kind is not allowed for this credential")
-        row = Event(organization_id=org, scope_id=body.scope_id, session_id=body.session_id, credential_id=principal.id, source_kind=body.source_kind.value, authority=authority.value, actor_ref=body.actor_ref, payload=body.payload)
+        row = Event(organization_id=org, scope_id=body.scope_id, session_id=body.session_id, credential_id=principal.id, source_kind=body.source_kind.value, authority=authority.value, actor_ref=actor_ref, payload=payload, redactions=redaction_summary(found))
         db.add(row)
         db.flush()
-        return {"id": row.id, "recorded_at": row.recorded_at, "authority": row.authority}
+        return {"id": row.id, "recorded_at": row.recorded_at, "authority": row.authority, "redactions": row.redactions}
 
     @app.get("/events/{event_id}")
     def get_event(event_id: UUID, db: Db, org: Tenant):
         row = require(db.scalar(select(Event).where(Event.organization_id == org, Event.id == event_id)), "event")
-        return {"id": row.id, "scope_id": row.scope_id, "source_kind": row.source_kind, "authority": row.authority, "credential_id": row.credential_id, "actor_ref": row.actor_ref, "payload": row.payload, "recorded_at": row.recorded_at}
+        return {"id": row.id, "scope_id": row.scope_id, "source_kind": row.source_kind, "authority": row.authority, "credential_id": row.credential_id, "actor_ref": row.actor_ref, "payload": row.payload, "redactions": row.redactions, "recorded_at": row.recorded_at}
 
     @app.post("/claims", status_code=201)
     def create_claim(body: ClaimIn, db: Db, org: Tenant, principal: Principal):
@@ -248,7 +257,11 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
             raise HTTPException(404, "evidence event not found")
         if any(event.scope_id != body.scope_id for event in events):
             raise HTTPException(422, "evidence must have the claim scope")
-        row = Claim(organization_id=org, scope_id=body.scope_id, subject=body.subject, predicate=body.predicate, value=body.value, status=ClaimStatus.CANDIDATE.value, valid_from=body.valid_from, valid_to=body.valid_to)
+        subject, subject_found = redact_text(body.subject, settings.redaction)
+        predicate, predicate_found = redact_text(body.predicate, settings.redaction)
+        value, found = redact_value(body.value, settings.redaction)
+        found += subject_found + predicate_found
+        row = Claim(organization_id=org, scope_id=body.scope_id, subject=subject[:300], predicate=predicate[:200], value=value, status=ClaimStatus.CANDIDATE.value, valid_from=body.valid_from, valid_to=body.valid_to, redactions=redaction_summary(found))
         db.add(row)
         db.flush()
         for event in events:
@@ -472,6 +485,22 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
         document = func.to_tsvector(english, Claim.subject + " " + func.replace(Claim.predicate, "_", " ")).op("||")(func.to_tsvector(english, Claim.value))
         return query.where(document.op("@@")(terms)).order_by(func.ts_rank(document, terms).desc(), Claim.recorded_at.desc())
 
+    def hybrid_rank(db: Session, semantic, fulltext, limit: int) -> list[Claim]:
+        """Fuse semantic and full-text rankings with reciprocal-rank fusion (ADR 0028).
+
+        Each list contributes 1 / (RRF_K + rank). A claim found by both methods outranks one
+        found by either alone at a similar position; k=60 is the published default, not tuned.
+        """
+        depth = max(limit, HYBRID_DEPTH)
+        scores: dict[UUID, float] = {}
+        claims: dict[UUID, Claim] = {}
+        for ranked in (db.scalars(semantic.limit(depth)).all(), db.scalars(fulltext.limit(depth)).all()):
+            for rank, claim in enumerate(ranked):
+                scores[claim.id] = scores.get(claim.id, 0.0) + 1.0 / (RRF_K + rank + 1)
+                claims[claim.id] = claim
+        ordered = sorted(claims.values(), key=lambda claim: (-scores[claim.id], -claim.recorded_at.timestamp(), str(claim.id)))
+        return ordered[:limit]
+
     @app.get("/claims")
     def retrieve_claims(scope_id: UUID, db: Db, org: Tenant, principal: Principal, predicate: str | None = None, q: str | None = Query(default=None, min_length=1, max_length=2000), limit: int = Query(default=50, ge=1, le=100)):
         require(db.scalar(select(Scope).where(Scope.organization_id == org, Scope.id == scope_id)), "scope")
@@ -480,17 +509,29 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
         if predicate:
             query = query.where(Claim.predicate == predicate)
         method = "exact"
+        rows: list[Claim] | None = None
         if q:
-            vector = query_vector(q)
+            # Stored memory is redacted, so a raw secret in the query can never match; never audit it either.
+            q, _ = redact_text(q, settings.redaction)
+            mode = settings.retrieval_mode
+            vector = query_vector(q) if mode != "fulltext" else None
+            if mode in ("semantic", "hybrid") and vector is None:
+                raise HTTPException(503, f"{mode} retrieval requested but no embedding is available")
             if vector is not None:
-                query = query.join(ClaimEmbedding, (ClaimEmbedding.organization_id == Claim.organization_id) & (ClaimEmbedding.claim_id == Claim.id)).where(ClaimEmbedding.model == intelligence.embedding_model, ClaimEmbedding.dimensions == len(vector)).order_by(ClaimEmbedding.embedding.cosine_distance(vector), Claim.recorded_at.desc())
-                method = "semantic"
+                semantic = query.join(ClaimEmbedding, (ClaimEmbedding.organization_id == Claim.organization_id) & (ClaimEmbedding.claim_id == Claim.id)).where(ClaimEmbedding.model == intelligence.embedding_model, ClaimEmbedding.dimensions == len(vector)).order_by(ClaimEmbedding.embedding.cosine_distance(vector), Claim.recorded_at.desc())
+                if mode == "hybrid":
+                    rows = hybrid_rank(db, semantic, fulltext_match(query, q, db), limit)
+                    method = "hybrid"
+                else:
+                    query = semantic
+                    method = "semantic"
             else:
                 query = fulltext_match(query, q, db)
                 method = "fulltext"
         else:
             query = query.order_by(Claim.recorded_at.desc(), Claim.id)
-        rows = db.scalars(query.limit(limit)).all()
+        if rows is None:
+            rows = list(db.scalars(query.limit(limit)).all())
         retrieval = RetrievalEvent(organization_id=org, scope_id=scope_id, predicate=predicate, query_text=q, method=method, actor_ref=actor(principal))
         db.add(retrieval)
         db.flush()
@@ -532,6 +573,7 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
                     } if credential else None,
                     "actor_ref": event.actor_ref,
                     "payload": event.payload,
+                    "redactions": event.redactions,
                     "recorded_at": event.recorded_at,
                 },
             })

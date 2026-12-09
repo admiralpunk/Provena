@@ -4,6 +4,16 @@ All notable user-facing changes are recorded here. Provena follows semantic vers
 
 ## [Unreleased]
 
+### Added
+
+- Secrets and personal data are redacted before memory is stored. API keys and tokens (AWS, GitHub, GitLab, OpenAI, Anthropic, Slack, Stripe, Google, npm, Hugging Face), JWTs, private keys, credentials in URLs, `password=`-style values, email addresses and card numbers become `[REDACTED:<kind>]` in events, claims and audited retrieval queries. Events and claims record which kinds were removed, never the values. Set `REDACTION=secrets` to keep email addresses, or `off` to disable (ADR 0029).
+- `RETRIEVAL_MODE=hybrid` fuses full-text and semantic rankings with reciprocal-rank fusion and is audited as its own method. The default stays semantic-first because hybrid ranked lower on the new golden set (ADR 0028). The console shows a Hybrid badge.
+- A retrieval-quality eval (`benchmarks/retrieval`): 250 questions over 260 developer memories, scored with recall@5, MRR, nDCG and hit@1 on real PostgreSQL. CI fails when test-split recall@5 drops below 0.90 or MRR@10 below 0.80.
+
+### Changed
+
+- Stored evidence is no longer guaranteed to be verbatim: it is the original text with detected secrets replaced. It remains append-only (ADR 0029).
+
 ### Fixed
 
 - `provena demo` wraps its text at word boundaries to fit the terminal, instead of letting long lines break mid-word.
