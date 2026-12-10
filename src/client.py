@@ -93,8 +93,13 @@ class EventReceipt(TypedDict):
 
 
 class ProposedClaim(Claim):
+    """``duplicate_of`` and ``possible_conflicts`` list at most the 5 most recent matches;
+    the ``*_total`` fields count all of them (ADR 0032)."""
+
     duplicate_of: list[str]
     possible_conflicts: list[str]
+    duplicates_total: int
+    possible_conflicts_total: int
 
 
 class Memory(TypedDict):

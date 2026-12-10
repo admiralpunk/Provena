@@ -18,6 +18,7 @@ All notable user-facing changes are recorded here. Provena follows semantic vers
 
 ### Changed
 
+- A new claim is linked as a possible conflict, or as a duplicate, to at most the 5 most recent overlapping claims with the same subject and predicate. Previously it was linked to all of them. Responses add `possible_conflicts_total` and `duplicates_total`, and an audit action records how many older matches were not linked. A subject and predicate repeated 1,000 times now costs about 45 ms per insert instead of over 200 ms and growing (ADR 0032).
 - Stored evidence is no longer guaranteed to be verbatim: it is the original text with detected secrets replaced. It remains append-only (ADR 0029).
 
 ### Fixed

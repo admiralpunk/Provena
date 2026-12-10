@@ -50,7 +50,7 @@ from ..persistence.models import (
     Scope,
     Session as AgentSession,
 )
-from .policies import actor, claim_view, overlap, require, require_human
+from .policies import actor, claim_view, require, require_human
 from .operator_views import operator_claim_views
 from .schemas import (
     ClaimIn,
@@ -68,6 +68,8 @@ from .schemas import (
 
 
 RRF_K = 60
+# ADR 0032: possible-conflict and duplicate links per new claim.
+CONFLICT_LINK_LIMIT = 5
 # One partial HNSW index per size (migration f3a9c5d7e124); other sizes are searched exactly.
 INDEXED_DIMENSIONS = (384, 768, 1024, 1536)
 HYBRID_DEPTH = 50
@@ -276,16 +278,32 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
             db.add(Evidence(organization_id=org, claim_id=row.id, event_id=event.id))
         db.add(MemoryAction(organization_id=org, claim_id=row.id, action=MemoryActionKind.CREATED.value, version=0, new_status=row.status, reason="manual claim submission", actor_ref=actor(principal), credential_id=principal.id))
         db.flush()
-        peers = db.scalars(select(Claim).where(Claim.organization_id == org, Claim.scope_id == row.scope_id, Claim.subject == row.subject, Claim.predicate == row.predicate, Claim.id != row.id, Claim.status != ClaimStatus.DELETED.value)).all()
-        duplicate_ids = [p.id for p in peers if p.value == row.value and overlap(p, row)]
-        possible_conflict_ids = [p.id for p in peers if p.value != row.value and overlap(p, row)]
+        # ADR 0032: link only the most recent overlapping peers, so a subject and predicate
+        # that recur thousands of times cost a bounded number of rows per new claim.
+        peers = [Claim.organization_id == org, Claim.scope_id == row.scope_id, Claim.subject == row.subject, Claim.predicate == row.predicate, Claim.id != row.id, Claim.status != ClaimStatus.DELETED.value]
+        if row.valid_from is not None:
+            peers.append(or_(Claim.valid_to.is_(None), Claim.valid_to > row.valid_from))
+        if row.valid_to is not None:
+            peers.append(or_(Claim.valid_from.is_(None), Claim.valid_from < row.valid_to))
+
+        def recent_peers(same_value: bool) -> tuple[list[UUID], int]:
+            condition = Claim.value == row.value if same_value else Claim.value != row.value
+            ids = list(db.scalars(select(Claim.id).where(*peers, condition).order_by(Claim.recorded_at.desc(), Claim.id).limit(CONFLICT_LINK_LIMIT + 1)).all())
+            total = len(ids) if len(ids) <= CONFLICT_LINK_LIMIT else db.scalar(select(func.count()).select_from(Claim).where(*peers, condition))
+            return ids[:CONFLICT_LINK_LIMIT], total
+
+        duplicate_ids, duplicate_total = recent_peers(same_value=True)
+        possible_conflict_ids, conflict_total = recent_peers(same_value=False)
         for peer_id in duplicate_ids:
             db.add(MemoryAction(organization_id=org, claim_id=row.id, action=MemoryActionKind.DUPLICATE_DETECTED.value, reason=f"same proposition and overlapping validity as claim {peer_id}", actor_ref="system"))
         for peer_id in possible_conflict_ids:
             reason = "same subject and predicate, different value, overlapping validity; requires review"
             db.add(ClaimRelationship(organization_id=org, from_claim_id=row.id, to_claim_id=peer_id, kind=RelationshipKind.RELATED_TO.value, reason=reason))
             db.add(MemoryAction(organization_id=org, claim_id=row.id, action=MemoryActionKind.POSSIBLE_CONFLICT.value, reason=f"{reason}: {peer_id}", actor_ref="system"))
-        return {**claim_view(row), "duplicate_of": duplicate_ids, "possible_conflicts": possible_conflict_ids}
+        unlinked = conflict_total - len(possible_conflict_ids)
+        if unlinked:
+            db.add(MemoryAction(organization_id=org, claim_id=row.id, action=MemoryActionKind.POSSIBLE_CONFLICT.value, reason=f"{unlinked} older claims with the same subject and predicate also differ; linked the {len(possible_conflict_ids)} most recent (ADR 0032)", actor_ref="system"))
+        return {**claim_view(row), "duplicate_of": duplicate_ids, "possible_conflicts": possible_conflict_ids, "duplicates_total": duplicate_total, "possible_conflicts_total": conflict_total}
 
     @app.post("/memories", status_code=201)
     def record_memory(body: MemoryIn, db: Db, org: Tenant, principal: Principal):
