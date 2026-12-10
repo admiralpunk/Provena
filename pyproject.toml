@@ -36,6 +36,13 @@ server = [
   "openai>=2,<4",
   "pgvector>=0.3,<1",
 ]
+eval = ["fastembed>=0.7,<1"]
+# ADR 0030: traces and metrics over OTLP/HTTP; inert unless OTEL_EXPORTER_OTLP_ENDPOINT is set.
+otel = [
+  "opentelemetry-sdk>=1.30,<2",
+  "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
+  "opentelemetry-instrumentation-fastapi>=0.51b0",
+]
 release = ["build>=1.2,<2", "setuptools>=75", "twine>=6,<8", "wheel>=0.45"]
 test = [
   "pytest>=8,<10",

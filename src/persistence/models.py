@@ -108,6 +108,7 @@ class Event(Base):
     authority: Mapped[str] = mapped_column(String(16), nullable=False)
     actor_ref: Mapped[str | None] = mapped_column(String(200))
     payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    redactions: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     recorded_at: Mapped[datetime] = created()
     __table_args__ = (PrimaryKeyConstraint("id"), UniqueConstraint("organization_id", "id"), ForeignKeyConstraint(["organization_id", "scope_id"], ["scope.organization_id", "scope.id"]), ForeignKeyConstraint(["organization_id", "session_id"], ["session.organization_id", "session.id"]), ForeignKeyConstraint(["organization_id", "credential_id"], ["credential.organization_id", "credential.id"]), CheckConstraint("source_kind IN ('user_statement','user_correction','tool_observation','test_output','assistant_inference','hypothesis')", name="event_source_kind"), CheckConstraint("authority IN ('high','medium','low','ephemeral')", name="event_authority_value"),)
 
@@ -124,6 +125,7 @@ class Claim(Base):
     status_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     valid_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     valid_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    redactions: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
     recorded_at: Mapped[datetime] = created()
     __table_args__ = (PrimaryKeyConstraint("id"), UniqueConstraint("organization_id", "id"), ForeignKeyConstraint(["organization_id", "scope_id"], ["scope.organization_id", "scope.id"]), CheckConstraint("status IN ('candidate','active','verified','conflicted','superseded','quarantined','expired','ephemeral','deleted')", name="claim_status"), CheckConstraint("status_version >= 0", name="claim_status_version"), CheckConstraint("valid_from IS NULL OR valid_to IS NULL OR valid_from < valid_to", name="claim_valid_interval"), Index("ix_claim_lookup", "organization_id", "scope_id", "subject", "predicate"),)
 

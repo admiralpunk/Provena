@@ -7,6 +7,7 @@ from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from sqlalchemy import String, cast, create_engine, false, func, literal_column, or_, select, text
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -23,6 +24,8 @@ from ..core.domain import (
     ScopeKind,
     SourceKind,
 )
+from .. import observability
+from ..core.redaction import redact_text, redact_value, summary as redaction_summary
 from ..memory.intelligence import (
     MemoryIntelligence,
     OllamaMemoryIntelligence,
@@ -47,7 +50,7 @@ from ..persistence.models import (
     Scope,
     Session as AgentSession,
 )
-from .policies import actor, claim_view, overlap, require, require_human
+from .policies import actor, claim_view, require, require_human
 from .operator_views import operator_claim_views
 from .schemas import (
     ClaimIn,
@@ -64,6 +67,14 @@ from .schemas import (
 )
 
 
+RRF_K = 60
+# ADR 0032: possible-conflict and duplicate links per new claim.
+CONFLICT_LINK_LIMIT = 5
+# One partial HNSW index per size (migration f3a9c5d7e124); other sizes are searched exactly.
+INDEXED_DIMENSIONS = (384, 768, 1024, 1536)
+HYBRID_DEPTH = 50
+
+
 def create_app(settings: Settings | None = None, intelligence: MemoryIntelligence | None = None) -> FastAPI:
     settings = settings or Settings()
     if intelligence is None:
@@ -76,6 +87,8 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
     engine = create_engine(settings.database_url, pool_pre_ping=True)
     factory = sessionmaker(engine, expire_on_commit=False)
     app = FastAPI(title="Provena", version="0.1.19")
+    if observability.configure("provena-api"):
+        observability.instrument_api(app, engine)
 
     def db_session():
         with factory() as db:
@@ -225,20 +238,25 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
             sess = require(db.scalar(select(AgentSession).where(AgentSession.organization_id == org, AgentSession.id == body.session_id)), "session")
             if sess.scope_id != body.scope_id:
                 raise HTTPException(422, "event and session scope differ")
-        if len(json.dumps(body.payload).encode()) > 65536:
+        payload, found = redact_value(body.payload, settings.redaction)
+        actor_ref, actor_found = redact_text(body.actor_ref, settings.redaction) if body.actor_ref else (body.actor_ref, None)
+        if actor_found:
+            found += actor_found
+        observability.record_redactions(found)
+        if len(json.dumps(payload).encode()) > 65536:
             raise HTTPException(413, "event payload exceeds 64 KiB")
         authority = SOURCE_AUTHORITY[CredentialRole(principal.role)].get(body.source_kind)
         if authority is None:
             raise HTTPException(403, "source kind is not allowed for this credential")
-        row = Event(organization_id=org, scope_id=body.scope_id, session_id=body.session_id, credential_id=principal.id, source_kind=body.source_kind.value, authority=authority.value, actor_ref=body.actor_ref, payload=body.payload)
+        row = Event(organization_id=org, scope_id=body.scope_id, session_id=body.session_id, credential_id=principal.id, source_kind=body.source_kind.value, authority=authority.value, actor_ref=actor_ref, payload=payload, redactions=redaction_summary(found))
         db.add(row)
         db.flush()
-        return {"id": row.id, "recorded_at": row.recorded_at, "authority": row.authority}
+        return {"id": row.id, "recorded_at": row.recorded_at, "authority": row.authority, "redactions": row.redactions}
 
     @app.get("/events/{event_id}")
     def get_event(event_id: UUID, db: Db, org: Tenant):
         row = require(db.scalar(select(Event).where(Event.organization_id == org, Event.id == event_id)), "event")
-        return {"id": row.id, "scope_id": row.scope_id, "source_kind": row.source_kind, "authority": row.authority, "credential_id": row.credential_id, "actor_ref": row.actor_ref, "payload": row.payload, "recorded_at": row.recorded_at}
+        return {"id": row.id, "scope_id": row.scope_id, "source_kind": row.source_kind, "authority": row.authority, "credential_id": row.credential_id, "actor_ref": row.actor_ref, "payload": row.payload, "redactions": row.redactions, "recorded_at": row.recorded_at}
 
     @app.post("/claims", status_code=201)
     def create_claim(body: ClaimIn, db: Db, org: Tenant, principal: Principal):
@@ -248,23 +266,44 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
             raise HTTPException(404, "evidence event not found")
         if any(event.scope_id != body.scope_id for event in events):
             raise HTTPException(422, "evidence must have the claim scope")
-        row = Claim(organization_id=org, scope_id=body.scope_id, subject=body.subject, predicate=body.predicate, value=body.value, status=ClaimStatus.CANDIDATE.value, valid_from=body.valid_from, valid_to=body.valid_to)
+        subject, subject_found = redact_text(body.subject, settings.redaction)
+        predicate, predicate_found = redact_text(body.predicate, settings.redaction)
+        value, found = redact_value(body.value, settings.redaction)
+        found += subject_found + predicate_found
+        observability.record_redactions(found)
+        row = Claim(organization_id=org, scope_id=body.scope_id, subject=subject[:300], predicate=predicate[:200], value=value, status=ClaimStatus.CANDIDATE.value, valid_from=body.valid_from, valid_to=body.valid_to, redactions=redaction_summary(found))
         db.add(row)
         db.flush()
         for event in events:
             db.add(Evidence(organization_id=org, claim_id=row.id, event_id=event.id))
         db.add(MemoryAction(organization_id=org, claim_id=row.id, action=MemoryActionKind.CREATED.value, version=0, new_status=row.status, reason="manual claim submission", actor_ref=actor(principal), credential_id=principal.id))
         db.flush()
-        peers = db.scalars(select(Claim).where(Claim.organization_id == org, Claim.scope_id == row.scope_id, Claim.subject == row.subject, Claim.predicate == row.predicate, Claim.id != row.id, Claim.status != ClaimStatus.DELETED.value)).all()
-        duplicate_ids = [p.id for p in peers if p.value == row.value and overlap(p, row)]
-        possible_conflict_ids = [p.id for p in peers if p.value != row.value and overlap(p, row)]
+        # ADR 0032: link only the most recent overlapping peers, so a subject and predicate
+        # that recur thousands of times cost a bounded number of rows per new claim.
+        peers = [Claim.organization_id == org, Claim.scope_id == row.scope_id, Claim.subject == row.subject, Claim.predicate == row.predicate, Claim.id != row.id, Claim.status != ClaimStatus.DELETED.value]
+        if row.valid_from is not None:
+            peers.append(or_(Claim.valid_to.is_(None), Claim.valid_to > row.valid_from))
+        if row.valid_to is not None:
+            peers.append(or_(Claim.valid_from.is_(None), Claim.valid_from < row.valid_to))
+
+        def recent_peers(same_value: bool) -> tuple[list[UUID], int]:
+            condition = Claim.value == row.value if same_value else Claim.value != row.value
+            ids = list(db.scalars(select(Claim.id).where(*peers, condition).order_by(Claim.recorded_at.desc(), Claim.id).limit(CONFLICT_LINK_LIMIT + 1)).all())
+            total = len(ids) if len(ids) <= CONFLICT_LINK_LIMIT else db.scalar(select(func.count()).select_from(Claim).where(*peers, condition))
+            return ids[:CONFLICT_LINK_LIMIT], total
+
+        duplicate_ids, duplicate_total = recent_peers(same_value=True)
+        possible_conflict_ids, conflict_total = recent_peers(same_value=False)
         for peer_id in duplicate_ids:
             db.add(MemoryAction(organization_id=org, claim_id=row.id, action=MemoryActionKind.DUPLICATE_DETECTED.value, reason=f"same proposition and overlapping validity as claim {peer_id}", actor_ref="system"))
         for peer_id in possible_conflict_ids:
             reason = "same subject and predicate, different value, overlapping validity; requires review"
             db.add(ClaimRelationship(organization_id=org, from_claim_id=row.id, to_claim_id=peer_id, kind=RelationshipKind.RELATED_TO.value, reason=reason))
             db.add(MemoryAction(organization_id=org, claim_id=row.id, action=MemoryActionKind.POSSIBLE_CONFLICT.value, reason=f"{reason}: {peer_id}", actor_ref="system"))
-        return {**claim_view(row), "duplicate_of": duplicate_ids, "possible_conflicts": possible_conflict_ids}
+        unlinked = conflict_total - len(possible_conflict_ids)
+        if unlinked:
+            db.add(MemoryAction(organization_id=org, claim_id=row.id, action=MemoryActionKind.POSSIBLE_CONFLICT.value, reason=f"{unlinked} older claims with the same subject and predicate also differ; linked the {len(possible_conflict_ids)} most recent (ADR 0032)", actor_ref="system"))
+        return {**claim_view(row), "duplicate_of": duplicate_ids, "possible_conflicts": possible_conflict_ids, "duplicates_total": duplicate_total, "possible_conflicts_total": conflict_total}
 
     @app.post("/memories", status_code=201)
     def record_memory(body: MemoryIn, db: Db, org: Tenant, principal: Principal):
@@ -472,6 +511,58 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
         document = func.to_tsvector(english, Claim.subject + " " + func.replace(Claim.predicate, "_", " ")).op("||")(func.to_tsvector(english, Claim.value))
         return query.where(document.op("@@")(terms)).order_by(func.ts_rank(document, terms).desc(), Claim.recorded_at.desc())
 
+    def allow_iterative_index_scan(db: Session) -> None:
+        """Let HNSW keep scanning until tenant and scope filters yield enough rows (pgvector 0.8+).
+
+        Without it an index scan returns at most ef_search candidates before filtering, so a
+        small scope inside a large table could get fewer results than exist. strict_order keeps
+        results exactly ordered by distance. Older pgvector rejects the setting; then the
+        planner's choice stands, as before this change.
+        """
+        try:
+            with db.begin_nested():
+                db.execute(text("SELECT set_config('hnsw.iterative_scan', 'strict_order', true)"))
+                # ADR 0031: on real embeddings, 100 returns 99.2% of the exact top 5 (default 40:
+                # 96.8%) at the same query time.
+                db.execute(text("SELECT set_config('hnsw.ef_search', '100', true)"))
+        except Exception:
+            pass
+
+    def hybrid_rank(db: Session, semantic, fulltext, limit: int) -> list[Claim]:
+        """Fuse semantic and full-text rankings with reciprocal-rank fusion (ADR 0028).
+
+        Each list contributes 1 / (RRF_K + rank). A claim found by both methods outranks one
+        found by either alone at a similar position; k=60 is the published default, not tuned.
+        """
+        depth = max(limit, HYBRID_DEPTH)
+        scores: dict[UUID, float] = {}
+        claims: dict[UUID, Claim] = {}
+        for ranked in (db.scalars(semantic.limit(depth)).all(), db.scalars(fulltext.limit(depth)).all()):
+            for rank, claim in enumerate(ranked):
+                scores[claim.id] = scores.get(claim.id, 0.0) + 1.0 / (RRF_K + rank + 1)
+                claims[claim.id] = claim
+        ordered = sorted(claims.values(), key=lambda claim: (-scores[claim.id], -claim.recorded_at.timestamp(), str(claim.id)))
+        return ordered[:limit]
+
+    def rank_claims(db: Session, query, q: str | None, limit: int) -> tuple[list[Claim], str]:
+        """Rank eligible claims for an agent query and name the method used (ADR 0025, 0028)."""
+        if not q:
+            return list(db.scalars(query.order_by(Claim.recorded_at.desc(), Claim.id).limit(limit)).all()), "exact"
+        mode = settings.retrieval_mode
+        vector = query_vector(q) if mode != "fulltext" else None
+        if mode in ("semantic", "hybrid") and vector is None:
+            raise HTTPException(503, f"{mode} retrieval requested but no embedding is available")
+        if vector is None:
+            return list(db.scalars(fulltext_match(query, q, db).limit(limit)).all()), "fulltext"
+        dims = len(vector)
+        # The cast matches the partial index expression so the planner can use HNSW.
+        column = cast(ClaimEmbedding.embedding, Vector(dims)) if dims in INDEXED_DIMENSIONS else ClaimEmbedding.embedding
+        allow_iterative_index_scan(db)
+        semantic = query.join(ClaimEmbedding, (ClaimEmbedding.organization_id == Claim.organization_id) & (ClaimEmbedding.claim_id == Claim.id)).where(ClaimEmbedding.model == intelligence.embedding_model, ClaimEmbedding.dimensions == dims).order_by(column.cosine_distance(vector), Claim.recorded_at.desc())
+        if mode == "hybrid":
+            return hybrid_rank(db, semantic, fulltext_match(query, q, db), limit), "hybrid"
+        return list(db.scalars(semantic.limit(limit)).all()), "semantic"
+
     @app.get("/claims")
     def retrieve_claims(scope_id: UUID, db: Db, org: Tenant, principal: Principal, predicate: str | None = None, q: str | None = Query(default=None, min_length=1, max_length=2000), limit: int = Query(default=50, ge=1, le=100)):
         require(db.scalar(select(Scope).where(Scope.organization_id == org, Scope.id == scope_id)), "scope")
@@ -479,18 +570,15 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
         query = select(Claim).where(Claim.organization_id == org, Claim.scope_id == scope_id, Claim.status.in_(eligible))
         if predicate:
             query = query.where(Claim.predicate == predicate)
-        method = "exact"
         if q:
-            vector = query_vector(q)
-            if vector is not None:
-                query = query.join(ClaimEmbedding, (ClaimEmbedding.organization_id == Claim.organization_id) & (ClaimEmbedding.claim_id == Claim.id)).where(ClaimEmbedding.model == intelligence.embedding_model, ClaimEmbedding.dimensions == len(vector)).order_by(ClaimEmbedding.embedding.cosine_distance(vector), Claim.recorded_at.desc())
-                method = "semantic"
-            else:
-                query = fulltext_match(query, q, db)
-                method = "fulltext"
-        else:
-            query = query.order_by(Claim.recorded_at.desc(), Claim.id)
-        rows = db.scalars(query.limit(limit)).all()
+            # Stored memory is redacted, so a raw secret in the query can never match; never audit it either.
+            q, _ = redact_text(q, settings.redaction)
+        with observability.span("provena.retrieval", **{"provena.scope_id": str(scope_id), "provena.retrieval.limit": limit}) as current, observability.Timer() as timer:
+            rows, method = rank_claims(db, query, q, limit)
+            if current is not None:  # set before the span ends, or the SDK drops them
+                current.set_attribute("provena.retrieval.method", method)
+                current.set_attribute("provena.retrieval.results", len(rows))
+        observability.record_retrieval(method, len(rows), timer.seconds)
         retrieval = RetrievalEvent(organization_id=org, scope_id=scope_id, predicate=predicate, query_text=q, method=method, actor_ref=actor(principal))
         db.add(retrieval)
         db.flush()
@@ -532,6 +620,7 @@ def create_app(settings: Settings | None = None, intelligence: MemoryIntelligenc
                     } if credential else None,
                     "actor_ref": event.actor_ref,
                     "payload": event.payload,
+                    "redactions": event.redactions,
                     "recorded_at": event.recorded_at,
                 },
             })

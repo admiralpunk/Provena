@@ -8,10 +8,11 @@ test("retrieval methods show distinct labels and explain keyword fallback", () =
   assert.equal(retrievalMethod("exact").label, "Exact");
   assert.equal(retrievalMethod("semantic").label, "Semantic");
   assert.equal(retrievalMethod("fulltext").label, "Keyword fallback");
-  assert.equal(new Set(["exact", "semantic", "fulltext"].map(method => retrievalMethod(method).tone)).size, 3);
+  assert.equal(retrievalMethod("hybrid").label, "Hybrid");
+  assert.equal(new Set(["exact", "semantic", "fulltext", "hybrid"].map(method => retrievalMethod(method).tone)).size, 4);
   assert.match(retrievalMethod("fulltext").description, /not configured or not ready/);
-  assert.deepEqual(retrievalMethod("hybrid"), {
-    label: "hybrid", tone: "neutral", description: "Recorded retrieval method.",
+  assert.deepEqual(retrievalMethod("reranked"), {
+    label: "reranked", tone: "neutral", description: "Recorded retrieval method.",
   });
 });
 

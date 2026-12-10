@@ -1,0 +1,7 @@
+Provena API: service {{ include "provena.fullname" . }}, port {{ .Values.service.port }}.
+
+  kubectl port-forward svc/{{ include "provena.fullname" . }} 8000:{{ .Values.service.port }}
+  curl http://127.0.0.1:8000/ready
+
+Expose it only behind TLS. Memory is sensitive: every request needs an API key, and
+the bootstrap token can create organizations.

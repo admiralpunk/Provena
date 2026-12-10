@@ -161,6 +161,8 @@ Replace `codex` with `claude` or `gemini` as needed. For another MCP client, use
 
 - **Manual self-hosting:** [download the v0.1.19 Compose file](https://github.com/admiralpunk/Provena/releases/download/v0.1.19/compose.yaml) and follow the [deployment guide](deploy/README.md) for the remaining files, credentials, upgrades, and backups.
 - **Develop from source:** follow the [local development guide](docs/development.md) for Python, Docker, the console, and tests.
+- **Kubernetes or AWS:** a [Helm chart](deploy/helm/README.md) and a [Terraform module](deploy/terraform/README.md) for ECS Fargate with RDS.
+- **From your own code:** the typed [Python client](docs/sdk.md) (sync and async), and a [LangGraph agent](examples/langgraph_agent/README.md) that checks where a memory came from before relying on it.
 
 ## FAQ
 

@@ -1,6 +1,6 @@
 # Engineering rules
 
-- Preserve original evidence. Events, evidence links, and audit actions are append-only. Never hard-delete tenant memory through the application.
+- Preserve original evidence. Events, evidence links, and audit actions are append-only. Secrets and personal data are redacted before storage (ADR 0029); never rewrite a stored row. Never hard-delete tenant memory through the application.
 - A claim is a proposition, not an event. Every claim must be created with evidence in the same transaction.
 - Treat organization boundaries as database invariants. Include organization IDs in tenant-owned foreign keys and filter every read by the authenticated organization.
 - Keep authority separate from relevance and from permission to act. Never promote assistant output into a high-authority source through summarization.

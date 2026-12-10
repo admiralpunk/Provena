@@ -21,7 +21,7 @@ COPY src ./src
 # The package also ships the migrations (ADR 0026), so they must be present to install it.
 COPY alembic ./alembic
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install ".[server]" \
+    pip install ".[server,otel]" \
     && addgroup --system provena \
     && adduser --system --ingroup provena --home /app provena
 

@@ -44,6 +44,16 @@ docker compose -f compose.yaml -f compose.ollama.yaml up -d postgres ollama olla
 
 The override pins the third-party `alpine/ollama:0.34.2` CPU-only image by digest. It keeps Ollama models in the existing `ollama_data` volume, so changing the image does not require downloading models again when that volume is present. The image does not support GPU acceleration; the default model files still total about 1.26 GB.
 
+## Traces and metrics
+
+`compose.otel.yaml` sends the API's traces and metrics to a local Grafana stack and opens a Provena dashboard: recall latency and method, redactions by kind, and HTTP latency by route. It mounts the dashboard from `observability/`, so run it from the repository's `deploy/` directory rather than from the downloaded release files.
+
+```bash
+docker compose -f compose.yaml -f compose.otel.yaml up -d
+```
+
+Grafana is at http://127.0.0.1:3001. To trace one recall from the agent's MCP tool call to the SQL it ran, open Explore, choose Tempo, and search service `provena-api`. To use another collector, set `OTEL_EXPORTER_OTLP_ENDPOINT` on the `api` service instead. Telemetry carries IDs, methods, counts and timings. It never carries questions, claims or event text ([ADR 0030](../docs/adr/0030-optional-opentelemetry.md)).
+
 ## Upgrades and backups
 
 Pin `PROVENA_VERSION` in `.env`. Before changing it, create a PostgreSQL backup:
