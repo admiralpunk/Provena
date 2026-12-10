@@ -34,4 +34,4 @@ Hybrid was below semantic for all four embedding models measured (bge-small, bge
 
 - Operators can enable hybrid where exact identifiers matter more than in the golden set, and the audit trail records it.
 - The golden set is author-written. It shows Provena's retrieval is not improved by hybrid on this kind of memory; it is not a general claim about hybrid search.
-- The LongMemEval session-retrieval run in `benchmarks/longmemeval` is the third-party check on these results.
+- LongMemEval, the third-party check, disagrees (`benchmarks/longmemeval`, added 2026-12-10). On 100 stratified questions with verbatim conversation turns, hybrid ranked *above* semantic: nDCG@5 0.959 against 0.920, a paired difference of +0.039 with a 95% interval of 0.016 to 0.065. Long conversational turns with names, dates and specific nouns give keyword matching real signal; short paraphrased facts do not. The default is unchanged, because one benchmark favours each method. Deployments that store raw conversation more than extracted facts should consider `RETRIEVAL_MODE=hybrid`. Choosing the mode from the stored content is future work.

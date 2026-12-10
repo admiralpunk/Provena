@@ -13,6 +13,7 @@ All notable user-facing changes are recorded here. Provena follows semantic vers
 - HNSW indexes for 384-, 768-, 1024- and 1536-dimension embeddings, built without blocking writes. On 200,000 claims stored on SSD, the median recall latency fell from 351 ms to about 110 ms, and each recall returns 99.2% of the exact top 5 on real embeddings (ADR 0031).
 - A Helm chart and a Terraform module for AWS (ECS Fargate, RDS PostgreSQL, HTTPS load balancer). Both run migrations once rather than in every replica.
 - A LangGraph example agent that treats a memory as established only when a human has reviewed it and its evidence has enough authority.
+- LongMemEval session-retrieval results (`benchmarks/longmemeval`). On 100 stratified questions, nDCG@5 was 0.825 for full-text, 0.920 for semantic and 0.959 for hybrid. Full-text alone scored 0.828 on all 470 questions. This tests the retrieval layer, not end-to-end QA.
 - A retrieval-quality eval (`benchmarks/retrieval`): 250 questions over 260 developer memories, scored with recall@5, MRR, nDCG and hit@1 on real PostgreSQL. CI fails when test-split recall@5 drops below 0.90 or MRR@10 below 0.80.
 
 ### Changed
