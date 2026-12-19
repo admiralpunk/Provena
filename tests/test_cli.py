@@ -1,4 +1,6 @@
 import json
+from io import BytesIO
+from urllib.error import HTTPError, URLError
 
 import pytest
 from argparse import Namespace
@@ -13,7 +15,50 @@ from provena.cli import (
     installed_command,
     installed_mcp_command,
     render_values,
+    request_json,
 )
+
+
+def test_request_json_posts_to_joined_url(monkeypatch):
+    def respond(request, timeout):
+        assert request.full_url == "https://provena.invalid/projects"
+        assert request.get_method() == "POST"
+        assert json.loads(request.data) == {"name": "example"}
+        headers = {name.lower(): value for name, value in request.header_items()}
+        assert headers["accept"] == "application/json"
+        assert headers["content-type"] == "application/json"
+        assert headers["x-api-key"] == "fake-key"
+        return BytesIO(b'{"id": "created"}')
+
+    monkeypatch.setattr("urllib.request.urlopen", respond)
+    result = request_json(
+        "https://provena.invalid/",
+        "/projects",
+        method="POST",
+        body={"name": "example"},
+        headers={"X-API-Key": "fake-key"},
+    )
+    assert result == {"id": "created"}
+
+
+def test_request_json_preserves_http_error_detail(monkeypatch):
+    def conflict(request, timeout):
+        raise HTTPError(request.full_url, 409, "Conflict", {}, BytesIO(b"project exists"))
+
+    monkeypatch.setattr("urllib.request.urlopen", conflict)
+    with pytest.raises(RuntimeError, match="HTTP 409 for /projects: project exists"):
+        request_json("https://provena.invalid", "/projects")
+
+
+def test_request_json_identifies_unreachable_server(monkeypatch):
+    def offline(request, timeout):
+        raise URLError("connection refused")
+
+    monkeypatch.setattr("urllib.request.urlopen", offline)
+    with pytest.raises(RuntimeError) as error:
+        request_json("https://provena.invalid", "/projects")
+    assert "https://provena.invalid" in str(error.value)
+    assert "connection refused" in str(error.value)
 
 
 def test_installed_connector_prefers_current_python_environment(monkeypatch, tmp_path):
